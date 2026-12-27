@@ -1,9 +1,9 @@
 /**
- * EvoAgent Cloud v2 (Boosted) — Fast Self-Improving Evolution Engine
- * - Parallel web + GitHub OSS research via web-learner.js
- * - 5-attempt self-correcting Coder -> Safety Guard -> Automated Eval loop
- * - Enforces edge-case tests (empty, invalid, and normal inputs)
- * - Writes LATEST_EVOLUTION.md summary on every verified generation
+ * EvoAgent Cloud v3 — Dual-Mode Self-Improving Evolution Engine
+ * - Supports OpenAI + Free Baselines (Gemini / Groq / OpenRouter) with adaptive model ranking
+ * - Mode 1 ("build"): Uses existing plugin source code to compose & build a brand-new plugin + tests
+ * - Mode 2 ("refine"): Refines & optimizes an existing plugin's efficiency, edge cases, and version
+ * - Automatically alternates or respects EVO_MODE=build|refine|auto
  */
 const fs = require('fs');
 const path = require('path');
@@ -15,18 +15,47 @@ const { runEvaluation } = require('../tests/eval');
 
 const MAX_RETRIES = 5;
 
-function pickGoalFromRoadmap() {
-  const custom = String(process.env.EVO_GOAL || '').trim();
-  if (custom) return { goal: custom, fromRoadmap: false, rawLine: null };
+function readExistingPluginSnippets(limit = 4) {
+  return listPlugins().slice(0, limit).map(file => ({
+    file,
+    code: (readRepoFile(`plugins/${file}`) || '').slice(0, 1800)
+  }));
+}
+
+function selectEvolutionPlan(nextGen) {
+  const customGoal = String(process.env.EVO_GOAL || '').trim();
+  const modeEnv = String(process.env.EVO_MODE || 'auto').toLowerCase();
+  const plugins = listPlugins();
+
+  // Refine existing plugin on even generations (when plugins exist and no custom goal overrides)
+  if ((modeEnv === 'refine' || (modeEnv === 'auto' && !customGoal && nextGen % 2 === 0)) && plugins.length > 0) {
+    const targetFile = plugins[(nextGen / 2 - 1 + plugins.length) % plugins.length] || plugins[0];
+    const targetSlug = targetFile.replace(/\.js$/, '');
+    return {
+      mode: 'refine',
+      targetSlug,
+      goal: customGoal || `Refine and optimize existing plugin "${targetSlug}" for better performance, cleaner edge-case handling, and richer structured output while keeping backward compatibility.`,
+      fromRoadmap: false,
+      rawLine: null
+    };
+  }
+
+  if (customGoal) {
+    return { mode: 'build', targetSlug: null, goal: customGoal, fromRoadmap: false, rawLine: null };
+  }
 
   const roadmap = readRepoFile('ROADMAP.md') || '';
-  const lines = roadmap.split(/\r?\n/);
-  for (const line of lines) {
+  for (const line of roadmap.split(/\r?\n/)) {
     const m = line.match(/^- \[ \] (.+)$/);
-    if (m) return { goal: m[1].trim(), fromRoadmap: true, rawLine: line };
+    if (m) {
+      return { mode: 'build', targetSlug: null, goal: m[1].trim(), fromRoadmap: true, rawLine: line };
+    }
   }
+
   return {
-    goal: 'Invent a practical new zero-dependency automation plugin (data parsing, study helper, or developer utility) not yet in plugins/ and verify it with thorough edge-case tests.',
+    mode: 'build',
+    targetSlug: null,
+    goal: 'Build a new composite automation plugin that reuses or builds upon the existing plugins/ codebase with thorough edge-case unit tests.',
     fromRoadmap: false,
     rawLine: null
   };
@@ -35,8 +64,7 @@ function pickGoalFromRoadmap() {
 function markRoadmapDone(rawLine) {
   if (!rawLine) return;
   const roadmap = readRepoFile('ROADMAP.md') || '';
-  const updated = roadmap.replace(rawLine, rawLine.replace('- [ ] ', '- [x] '));
-  writeRepoFile('ROADMAP.md', updated);
+  writeRepoFile('ROADMAP.md', roadmap.replace(rawLine, rawLine.replace('- [ ] ', '- [x] ')));
 }
 
 function extractJsonBlock(text) {
@@ -48,30 +76,44 @@ function extractJsonBlock(text) {
   return JSON.parse(raw.slice(start, end + 1));
 }
 
-function buildDryRunCandidate() {
+function buildDryRunCandidate(plan) {
+  if (plan.mode === 'refine') {
+    const slug = plan.targetSlug || 'text-analyzer';
+    const existingCode = readRepoFile(`plugins/${slug}.js`) || '';
+    const existingTest = readRepoFile(`tests/plugins/${slug}.test.js`) || '';
+    return {
+      provider: 'Dry-Run Local Verifier (v3 Refine)',
+      payload: {
+        slug,
+        learningSummary: `Refined ${slug} in dry-run mode while keeping 100% backward compatibility.`,
+        pluginCode: existingCode.replace("version: '1.0.0'", "version: '1.0.1'"),
+        testCode: existingTest
+      }
+    };
+  }
   return {
-    provider: 'Dry-Run Local Verifier (v2)',
+    provider: 'Dry-Run Local Verifier (v3 Build)',
     payload: {
-      slug: 'dry-run-study-helper',
-      learningSummary: 'Verified boosted v2 evolution loop, parallel web learner, and LATEST_EVOLUTION.md generation.',
-      pluginCode: `module.exports = {
-  name: 'dry-run-study-helper',
-  version: '2.0.0',
-  description: 'Extracts bullet points and handles empty inputs safely.',
+      slug: 'dry-run-composite-brief',
+      learningSummary: 'Composed existing text-analyzer plugin into a new composite brief generator.',
+      pluginCode: `const textAnalyzer = require('./text-analyzer');
+module.exports = {
+  name: 'dry-run-composite-brief',
+  version: '1.0.0',
+  description: 'Builds a quick study brief by reusing text-analyzer.',
   run(input) {
     const text = (typeof input === 'string' ? input : (input && typeof input.text === 'string' ? input.text : '')).trim();
-    if (!text) return { count: 0, bullets: [] };
-    const bullets = text.split(/[.!?]+/).map(s => s.trim()).filter(Boolean);
-    return { count: bullets.length, bullets };
+    if (!text) return { summary: '', stats: { words: 0, sentences: 0 } };
+    const stats = textAnalyzer.run({ text });
+    return { summary: text.slice(0, 120), stats };
   }
 };`,
       testCode: `const assert = require('assert');
-const plugin = require('../../plugins/dry-run-study-helper');
+const plugin = require('../../plugins/dry-run-composite-brief');
 module.exports = function runTests() {
-  const res = plugin.run({ text: 'First point. Second point!' });
-  assert.strictEqual(res.count, 2);
-  const empty = plugin.run({ text: '' });
-  assert.strictEqual(empty.count, 0);
+  const res = plugin.run({ text: 'EvoAgent composes existing plugins cleanly.' });
+  assert.ok(res.stats.words >= 5);
+  assert.strictEqual(plugin.run({ text: '' }).stats.words, 0);
 };`
     }
   };
@@ -87,43 +129,46 @@ async function evolve() {
   const knowledge = JSON.parse(readRepoFile('memory/knowledge.json') || '{"entries":[]}');
   const nextGen = (evoLog.currentGeneration || 0) + 1;
 
-  const { goal, fromRoadmap, rawLine } = pickGoalFromRoadmap();
-  console.log(`[EvoAgent v2] Starting Generation ${nextGen} | Baseline Score: ${baselineEval.score}`);
-  console.log(`[EvoAgent v2] Goal: ${goal}`);
+  const plan = selectEvolutionPlan(nextGen);
+  console.log(`[EvoAgent v3] Gen ${nextGen} | Mode: ${plan.mode.toUpperCase()} | Baseline Score: ${baselineEval.score}`);
+  console.log(`[EvoAgent v3] Goal: ${plan.goal}`);
 
   const webResearch = process.env.EVO_DRY_RUN === '1'
-    ? { topic: goal, findings: ['Dry-run mode skipped live web fetch.'], sources: [] }
-    : await researchTopic(goal);
+    ? { topic: plan.goal, findings: ['Dry-run mode skipped live web fetch.'], sources: [] }
+    : await researchTopic(plan.goal);
 
-  const existingPlugins = listPlugins();
+  const existingSnippets = readExistingPluginSnippets(4);
   let lastError = '';
 
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    console.log(`[EvoAgent v2] Attempt ${attempt}/${MAX_RETRIES}...`);
+    console.log(`[EvoAgent v3] Attempt ${attempt}/${MAX_RETRIES}...`);
 
     let provider = '';
     let candidate = null;
 
     try {
       if (process.env.EVO_DRY_RUN === '1') {
-        const dry = buildDryRunCandidate();
+        const dry = buildDryRunCandidate(plan);
         provider = dry.provider;
         candidate = dry.payload;
       } else {
         const systemPrompt = [
-          'You are EvoAgent v2, an autonomous software engineering agent evolving a zero-dependency Node.js CommonJS plugin library.',
+          'You are EvoAgent v3, an autonomous software engineering agent that evolves a zero-dependency Node.js CommonJS plugin library.',
+          plan.mode === 'refine'
+            ? `MODE: REFINE EXISTING PLUGIN "${plan.targetSlug}". Improve code efficiency, edge-case handling, and bump its version while keeping all existing outputs backward-compatible.`
+            : 'MODE: BUILD NEW PLUGIN. You may reuse/require existing plugins from ./plugins/ to compose stronger capabilities.',
           'Return ONLY a valid JSON object wrapped in ```json ... ``` with exact keys:',
           '- "slug": lowercase-hyphenated filename without .js',
-          '- "learningSummary": 1-2 sentence summary of what you learned and built',
-          '- "pluginCode": complete, clean CommonJS module for plugins/<slug>.js exporting { name, version, description, run(input) } with defensive handling for empty/malformed input',
-          '- "testCode": complete CommonJS test module for tests/plugins/<slug>.test.js exporting a function using Node built-in assert that tests BOTH normal cases AND edge cases (empty/null input)',
+          '- "learningSummary": 1-2 sentence summary of what you refined or built',
+          '- "pluginCode": complete CommonJS code for plugins/<slug>.js exporting { name, version, description, run(input) }',
+          '- "testCode": complete CommonJS test module for tests/plugins/<slug>.test.js using Node built-in assert covering normal + edge cases',
           'STRICT SAFETY RULES: Never use child_process, process.env, fs.writeFile/unlink/rm, eval, new Function, or external npm packages.'
         ].join('\n');
 
         const userPrompt = [
-          `Generation: ${nextGen}`,
-          `Goal: ${goal}`,
-          `Existing plugins: ${existingPlugins.join(', ')}`,
+          `Generation: ${nextGen} (${plan.mode})`,
+          `Goal: ${plan.goal}`,
+          `Existing Plugins Source Code:\n${JSON.stringify(existingSnippets, null, 2)}`,
           `Live Web & GitHub OSS Research: ${JSON.stringify(webResearch.findings)}`,
           `Prior Knowledge: ${JSON.stringify(knowledge.entries.slice(-4))}`,
           lastError ? `PREVIOUS ATTEMPT FAILED (FIX THIS EXACT ERROR):\n${lastError}` : ''
@@ -134,10 +179,9 @@ async function evolve() {
         candidate = extractJsonBlock(llm.text);
       }
 
-      const slug = String(candidate.slug || `gen-${nextGen}-plugin`)
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, '-')
-        .replace(/^-+|-+$/g, '');
+      const slug = (plan.mode === 'refine' && plan.targetSlug)
+        ? plan.targetSlug
+        : String(candidate.slug || `gen-${nextGen}-plugin`).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
 
       const pluginRel = `plugins/${slug}.js`;
       const testRel = `tests/plugins/${slug}.test.js`;
@@ -146,28 +190,38 @@ async function evolve() {
       const check2 = validateGeneratedCode(candidate.testCode, testRel);
       if (!check1.safe || !check2.safe) {
         lastError = `Safety guard rejected code: ${[...check1.issues, ...check2.issues].join('; ')}`;
-        console.warn(`[EvoAgent v2] ${lastError}`);
+        console.warn(`[EvoAgent v3] ${lastError}`);
         continue;
       }
+
+      // Backup originals in case rollback is needed
+      const prevPlugin = readRepoFile(pluginRel);
+      const prevTest = readRepoFile(testRel);
 
       writeRepoFile(pluginRel, candidate.pluginCode.trim() + '\n');
       writeRepoFile(testRel, candidate.testCode.trim() + '\n');
 
       const afterEval = runEvaluation();
-      if (afterEval.failed > 0 || afterEval.score <= baselineEval.score) {
-        fs.unlinkSync(path.join(REPO_ROOT, pluginRel));
-        fs.unlinkSync(path.join(REPO_ROOT, testRel));
+      const scoreOk = plan.mode === 'refine'
+        ? (afterEval.failed === 0 && afterEval.score >= baselineEval.score)
+        : (afterEval.failed === 0 && afterEval.score > baselineEval.score);
+
+      if (!scoreOk) {
+        if (prevPlugin !== null) writeRepoFile(pluginRel, prevPlugin);
+        else fs.unlinkSync(path.join(REPO_ROOT, pluginRel));
+        if (prevTest !== null) writeRepoFile(testRel, prevTest);
+        else fs.unlinkSync(path.join(REPO_ROOT, testRel));
         const failDetails = afterEval.results.filter(r => r.status === 'failed').map(r => `${r.test}: ${r.error}`).join(' | ');
         lastError = `Eval failed (score ${afterEval.score} vs baseline ${baselineEval.score}): ${failDetails}`;
-        console.warn(`[EvoAgent v2] ${lastError}`);
+        console.warn(`[EvoAgent v3] ${lastError}`);
         continue;
       }
 
       const now = new Date().toISOString();
       knowledge.entries.push({
-        topic: goal,
+        topic: `${plan.mode.toUpperCase()}: ${plan.goal}`,
         learnedAt: now,
-        summary: candidate.learningSummary || `Implemented verified plugin ${slug}.`,
+        summary: candidate.learningSummary || `Verified ${plan.mode} on ${slug}.`,
         sources: webResearch.sources || []
       });
       writeRepoFile('memory/knowledge.json', JSON.stringify(knowledge, null, 2) + '\n');
@@ -175,36 +229,38 @@ async function evolve() {
       evoLog.currentGeneration = nextGen;
       evoLog.history.push({
         generation: nextGen,
+        mode: plan.mode,
         timestamp: now,
-        goal,
+        goal: plan.goal,
         provider,
         plugin: slug,
         attempts: attempt,
         scoreBefore: baselineEval.score,
         scoreAfter: afterEval.score,
+        durationMs: afterEval.durationMs,
         status: 'verified'
       });
       writeRepoFile('memory/evolution_log.json', JSON.stringify(evoLog, null, 2) + '\n');
 
       const latestMd = [
-        `# Latest Evolution: Generation ${nextGen}`,
+        `# Latest Evolution: Generation ${nextGen} (${plan.mode.toUpperCase()})`,
         `- **Timestamp (UTC):** ${now}`,
-        `- **AI Baseline Used:** ${provider}`,
-        `- **Goal:** ${goal}`,
-        `- **New/Upgraded Plugin:** \`plugins/${slug}.js\``,
-        `- **Score Improvement:** ${baselineEval.score} -> ${afterEval.score} (${afterEval.passed}/${afterEval.testCount} tests passing)`,
-        `- **What It Learned:** ${candidate.learningSummary || 'Verified implementation passed all tests.'}`,
+        `- **AI Model Used:** ${provider}`,
+        `- **Goal:** ${plan.goal}`,
+        `- **Target Plugin:** \`plugins/${slug}.js\``,
+        `- **Score:** ${baselineEval.score} -> ${afterEval.score} (${afterEval.passed}/${afterEval.testCount} tests passing in ${afterEval.durationMs}ms)`,
+        `- **Summary:** ${candidate.learningSummary || 'Verified implementation passed all tests.'}`,
         webResearch.sources?.length ? `- **Web Sources:** ${webResearch.sources.join(', ')}` : ''
       ].filter(Boolean).join('\n') + '\n';
       writeRepoFile('LATEST_EVOLUTION.md', latestMd);
 
-      if (fromRoadmap) markRoadmapDone(rawLine);
+      if (plan.fromRoadmap) markRoadmapDone(plan.rawLine);
 
-      console.log(`[EvoAgent v2] SUCCESS! Generation ${nextGen} verified (${slug}) | Score: ${baselineEval.score} -> ${afterEval.score} via ${provider}`);
-      return { success: true, generation: nextGen, slug, scoreBefore: baselineEval.score, scoreAfter: afterEval.score };
+      console.log(`[EvoAgent v3] SUCCESS! Gen ${nextGen} (${plan.mode}: ${slug}) | Score: ${baselineEval.score} -> ${afterEval.score} via ${provider}`);
+      return { success: true, generation: nextGen, mode: plan.mode, slug, scoreBefore: baselineEval.score, scoreAfter: afterEval.score };
     } catch (err) {
       lastError = err.message || String(err);
-      console.warn(`[EvoAgent v2] Attempt ${attempt} error: ${lastError}`);
+      console.warn(`[EvoAgent v3] Attempt ${attempt} error: ${lastError}`);
     }
   }
 
@@ -213,7 +269,7 @@ async function evolve() {
 
 if (require.main === module) {
   evolve().catch(err => {
-    console.error('[EvoAgent v2] Fatal:', err.message);
+    console.error('[EvoAgent v3] Fatal:', err.message);
     process.exit(1);
   });
 }
