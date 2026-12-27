@@ -1,0 +1,15 @@
+{
+  "name": "evo-agent-cloud",
+  "version": "1.0.0",
+  "description": "Free Cloud Self-Improving AI Agent Loop (GitHub Actions + Free Gemini/Groq/OpenRouter + Web Learning + Automated Eval & PRs)",
+  "main": "src/evolve.js",
+  "scripts": {
+    "evolve": "node src/evolve.js",
+    "evolve:dry": "EVO_DRY_RUN=1 node src/evolve.js",
+    "test": "node tests/eval.js",
+    "dashboard": "node dashboard/server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

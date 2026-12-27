@@ -1,0 +1,10 @@
+{
+  "entries": [
+    {
+      "topic": "Modular Plugin Architecture",
+      "learnedAt": "2026-12-27T00:00:00.000Z",
+      "summary": "Every evolved capability lives as a self-contained CommonJS module in plugins/<slug>.js exporting { name, version, description, run(input) } paired with a strict unit test in tests/plugins/<slug>.test.js.",
+      "sources": []
+    }
+  ]
+}

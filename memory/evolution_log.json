@@ -1,0 +1,15 @@
+{
+  "currentGeneration": 0,
+  "history": [
+    {
+      "generation": 0,
+      "timestamp": "2026-12-27T00:00:00.000Z",
+      "goal": "Initial Baseline (Gen 0)",
+      "provider": "Baseline",
+      "plugin": "text-analyzer, task-planner",
+      "scoreBefore": 0,
+      "scoreAfter": 120,
+      "status": "verified"
+    }
+  ]
+}

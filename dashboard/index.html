@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EvoAgent Cloud — Self-Improving AI Dashboard</title>
+  <style>
+    body { margin:0; font-family: system-ui, sans-serif; background:#0b1020; color:#e2e8f0; padding:24px; }
+    .wrap { max-width:980px; margin:0 auto; }
+    h1 { margin:0 0 6px; font-size:26px; }
+    .sub { color:#94a3b8; margin:0 0 22px; font-size:14px; }
+    .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:20px; }
+    .stat { background:#131a30; border:1px solid rgba(148,163,184,.2); border-radius:12px; padding:14px; }
+    .stat strong { font-size:24px; color:#38bdf8; display:block; }
+    .card { background:#131a30; border:1px solid rgba(148,163,184,.2); border-radius:12px; padding:16px; margin-bottom:16px; }
+    .row { background:#0d1326; border-radius:8px; padding:10px 12px; margin-top:8px; font-size:13px; }
+    select, textarea { width:100%; background:#0d1326; color:#fff; border:1px solid rgba(148,163,184,.25); border-radius:8px; padding:10px; margin:8px 0; box-sizing:border-box; }
+    button { background:linear-gradient(135deg,#38bdf8,#6366f1); color:#fff; border:none; border-radius:8px; padding:10px 16px; font-weight:600; cursor:pointer; }
+    pre { background:#090e1c; padding:12px; border-radius:8px; overflow-x:auto; font-size:12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>EvoAgent Cloud Dashboard</h1>
+    <p class="sub">Zero-GPU Cloud Self-Improving Agent • Powered by GitHub Actions + Free Gemini / Groq / OpenRouter</p>
+
+    <div class="stats">
+      <div class="stat"><strong id="sGen">-</strong>Generation</div>
+      <div class="stat"><strong id="sScore">-</strong>Eval Score</div>
+      <div class="stat"><strong id="sPlugins">-</strong>Verified Plugins</div>
+      <div class="stat"><strong id="sTests">-</strong>Tests Passing</div>
+    </div>
+
+    <div class="card">
+      <h3>Test Any Evolved Plugin Live</h3>
+      <select id="pluginSel"></select>
+      <textarea id="pluginInput" rows="3">{"text": "AI agents run on free cloud servers and evolve verified plugins automatically."}</textarea>
+      <button id="runBtn">Run Plugin</button>
+      <pre id="pluginOut">Output will appear here...</pre>
+    </div>
+
+    <div class="card">
+      <h3>Evolution Timeline</h3>
+      <div id="timeline"></div>
+    </div>
+
+    <div class="card">
+      <h3>Self-Learned Knowledge Memory</h3>
+      <div id="knowledge"></div>
+    </div>
+  </div>
+  <script>
+    async function load() {
+      const res = await fetch('/api/state');
+      const d = await res.json();
+      document.getElementById('sGen').textContent = 'Gen ' + d.evoLog.currentGeneration;
+      document.getElementById('sScore').textContent = d.evalReport.score;
+      document.getElementById('sPlugins').textContent = d.plugins.length;
+      document.getElementById('sTests').textContent = `${d.evalReport.passed}/${d.evalReport.testCount}`;
+
+      const sel = document.getElementById('pluginSel');
+      sel.innerHTML = d.plugins.map(p => `<option value="${p.name}">${p.name} — ${p.description}</option>`).join('');
+
+      document.getElementById('timeline').innerHTML = [...d.evoLog.history].reverse().map(h =>
+        `<div class="row"><strong>Gen ${h.generation}</strong> (${h.provider}) — ${h.goal}<br><small>Plugin: ${h.plugin} | Score: ${h.scoreBefore} → ${h.scoreAfter}</small></div>`
+      ).join('');
+
+      document.getElementById('knowledge').innerHTML = [...d.knowledge.entries].reverse().map(k =>
+        `<div class="row"><strong>${k.topic}</strong><br>${k.summary}</div>`
+      ).join('');
+    }
+    document.getElementById('runBtn').addEventListener('click', async () => {
+      const name = document.getElementById('pluginSel').value;
+      const input = JSON.parse(document.getElementById('pluginInput').value || '{}');
+      const res = await fetch('/api/run-plugin', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ name, input }) });
+      document.getElementById('pluginOut').textContent = JSON.stringify(await res.json(), null, 2);
+    });
+    load();
+  </script>
+</body>
+</html>
