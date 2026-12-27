@@ -15,6 +15,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  models: read
 jobs:
   evolve:
     runs-on: ubuntu-latest
@@ -28,6 +29,16 @@ jobs:
           node-version: '20'
       - name: Unpack initial EvoAgent-Cloud archive if needed
         run: |
+          if [ -f EvoAgent-GHModels.b64.txt ]; then
+            base64 -d EvoAgent-GHModels.b64.txt > evo-ghm.zip
+            unzip -o evo-ghm.zip
+            rm -f EvoAgent-GHModels.b64.txt evo-ghm.zip
+            git config user.name "EvoAgent Cloud Bot"
+            git config user.email "evoagent-bot@users.noreply.github.com"
+            git add -A
+            git commit -m "feat(models): enable zero-key GitHub Models (openai/gpt-4o-mini)"
+            git push origin main
+          fi
           if [ -f EvoAgent-V3.b64.txt ]; then
             base64 -d EvoAgent-V3.b64.txt > evo-v3.zip
             unzip -o evo-v3.zip
@@ -73,11 +84,9 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           EVO_GOAL: ${{ github.event.inputs.goal }}
           EVO_MODE: ${{ github.event.inputs.mode || 'auto' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ -z "$OPENAI_API_KEY" ] && [ -z "$GEMINI_API_KEY" ] && [ -z "$GROQ_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
-            echo "Baseline unpacked and tests passed! Add OPENAI_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY in Repo Settings -> Secrets -> Actions to enable AI evolution."
-            exit 0
-          fi
+       
           npm run evolve
           npm test
       - name: Open Pull Request with New Generation
