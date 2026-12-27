@@ -8,6 +8,10 @@ on:
         description: 'Optional custom evolution goal'
         required: false
         default: ''
+      mode:
+        description: 'Evolution mode: auto, build, or refine'
+        required: false
+        default: 'auto'
 permissions:
   contents: write
   pull-requests: write
@@ -24,6 +28,16 @@ jobs:
           node-version: '20'
       - name: Unpack initial EvoAgent-Cloud archive if needed
         run: |
+          if [ -f EvoAgent-V3.b64.txt ]; then
+            base64 -d EvoAgent-V3.b64.txt > evo-v3.zip
+            unzip -o evo-v3.zip
+            rm -f EvoAgent-V3.b64.txt evo-v3.zip
+            git config user.name "EvoAgent Cloud Bot"
+            git config user.email "evoagent-bot@users.noreply.github.com"
+            git add -A
+            git commit -m "feat(evo): upgrade to v3 (OpenAI + adaptive model router + dual refine/build loop)"
+            git push origin main
+          fi
           if [ -f EvoAgent-Boost.b64.txt ]; then
             base64 -d EvoAgent-Boost.b64.txt > evo-boost.zip
             unzip -o evo-boost.zip
@@ -53,13 +67,15 @@ jobs:
         run: npm test
       - name: Run Self-Improving Evolution Cycle
         env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           EVO_GOAL: ${{ github.event.inputs.goal }}
+          EVO_MODE: ${{ github.event.inputs.mode || 'auto' }}
         run: |
-          if [ -z "$GEMINI_API_KEY" ] && [ -z "$GROQ_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
-            echo "Baseline unpacked and tests passed! Add GEMINI_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY in Repo Settings -> Secrets -> Actions to enable AI evolution."
+          if [ -z "$OPENAI_API_KEY" ] && [ -z "$GEMINI_API_KEY" ] && [ -z "$GROQ_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
+            echo "Baseline unpacked and tests passed! Add OPENAI_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY in Repo Settings -> Secrets -> Actions to enable AI evolution."
             exit 0
           fi
           npm run evolve
