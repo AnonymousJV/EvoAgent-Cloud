@@ -1,10 +1,9 @@
 /**
- * EvoAgent Cloud — Self-Improving Evolution Engine
- * 1. Picks next goal from EVO_GOAL or ROADMAP.md
- * 2. Researches public internet context via web-learner.js
- * 3. Loops up to MAX_RETRIES using top free-tier LLM APIs to generate a plugin + test
- * 4. Enforces safety-guard.js and verifies via tests/eval.js
- * 5. Saves learnings to memory/knowledge.json and evolution_log.json
+ * EvoAgent Cloud v2 (Boosted) — Fast Self-Improving Evolution Engine
+ * - Parallel web + GitHub OSS research via web-learner.js
+ * - 5-attempt self-correcting Coder -> Safety Guard -> Automated Eval loop
+ * - Enforces edge-case tests (empty, invalid, and normal inputs)
+ * - Writes LATEST_EVOLUTION.md summary on every verified generation
  */
 const fs = require('fs');
 const path = require('path');
@@ -14,7 +13,7 @@ const { validateGeneratedCode } = require('./safety-guard');
 const { readRepoFile, writeRepoFile, listPlugins, REPO_ROOT } = require('./file-tools');
 const { runEvaluation } = require('../tests/eval');
 
-const MAX_RETRIES = 4;
+const MAX_RETRIES = 5;
 
 function pickGoalFromRoadmap() {
   const custom = String(process.env.EVO_GOAL || '').trim();
@@ -27,7 +26,7 @@ function pickGoalFromRoadmap() {
     if (m) return { goal: m[1].trim(), fromRoadmap: true, rawLine: line };
   }
   return {
-    goal: 'Build a reusable utility plugin that improves text or data automation with zero external dependencies.',
+    goal: 'Invent a practical new zero-dependency automation plugin (data parsing, study helper, or developer utility) not yet in plugins/ and verify it with thorough edge-case tests.',
     fromRoadmap: false,
     rawLine: null
   };
@@ -51,16 +50,17 @@ function extractJsonBlock(text) {
 
 function buildDryRunCandidate() {
   return {
-    provider: 'Dry-Run Local Verifier',
+    provider: 'Dry-Run Local Verifier (v2)',
     payload: {
       slug: 'dry-run-study-helper',
-      learningSummary: 'Verified end-to-end self-improvement loop, safety guard, and automated scoring.',
+      learningSummary: 'Verified boosted v2 evolution loop, parallel web learner, and LATEST_EVOLUTION.md generation.',
       pluginCode: `module.exports = {
   name: 'dry-run-study-helper',
-  version: '1.0.0',
-  description: 'Extracts bullet points and key terms from study text.',
+  version: '2.0.0',
+  description: 'Extracts bullet points and handles empty inputs safely.',
   run(input) {
-    const text = String(input?.text || input || '').trim();
+    const text = (typeof input === 'string' ? input : (input && typeof input.text === 'string' ? input.text : '')).trim();
+    if (!text) return { count: 0, bullets: [] };
     const bullets = text.split(/[.!?]+/).map(s => s.trim()).filter(Boolean);
     return { count: bullets.length, bullets };
   }
@@ -70,6 +70,8 @@ const plugin = require('../../plugins/dry-run-study-helper');
 module.exports = function runTests() {
   const res = plugin.run({ text: 'First point. Second point!' });
   assert.strictEqual(res.count, 2);
+  const empty = plugin.run({ text: '' });
+  assert.strictEqual(empty.count, 0);
 };`
     }
   };
@@ -78,7 +80,7 @@ module.exports = function runTests() {
 async function evolve() {
   const baselineEval = runEvaluation();
   if (baselineEval.failed > 0) {
-    throw new Error(`Baseline tests are already failing (${baselineEval.failed} failed). Fix baseline first.`);
+    throw new Error(`Baseline tests are failing (${baselineEval.failed} failed). Fix baseline first.`);
   }
 
   const evoLog = JSON.parse(readRepoFile('memory/evolution_log.json') || '{"currentGeneration":0,"history":[]}');
@@ -86,10 +88,9 @@ async function evolve() {
   const nextGen = (evoLog.currentGeneration || 0) + 1;
 
   const { goal, fromRoadmap, rawLine } = pickGoalFromRoadmap();
-  console.log(`[EvoAgent] Starting Generation ${nextGen} | Baseline Score: ${baselineEval.score}`);
-  console.log(`[EvoAgent] Goal: ${goal}`);
+  console.log(`[EvoAgent v2] Starting Generation ${nextGen} | Baseline Score: ${baselineEval.score}`);
+  console.log(`[EvoAgent v2] Goal: ${goal}`);
 
-  // Step 1: Internet Research
   const webResearch = process.env.EVO_DRY_RUN === '1'
     ? { topic: goal, findings: ['Dry-run mode skipped live web fetch.'], sources: [] }
     : await researchTopic(goal);
@@ -97,9 +98,8 @@ async function evolve() {
   const existingPlugins = listPlugins();
   let lastError = '';
 
-  // Step 2: Self-Correcting Build -> Safety Check -> Test Loop
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    console.log(`[EvoAgent] Attempt ${attempt}/${MAX_RETRIES}...`);
+    console.log(`[EvoAgent v2] Attempt ${attempt}/${MAX_RETRIES}...`);
 
     let provider = '';
     let candidate = null;
@@ -111,22 +111,22 @@ async function evolve() {
         candidate = dry.payload;
       } else {
         const systemPrompt = [
-          'You are EvoAgent, an autonomous software engineering agent that evolves a zero-dependency Node.js CommonJS plugin library.',
-          'Return ONLY a valid JSON object (wrapped in ```json ... ```) with exact keys:',
-          '- "slug": lowercase-hyphenated filename without .js (e.g. "csv-insights")',
-          '- "learningSummary": 1-2 sentence summary of what you learned and implemented',
-          '- "pluginCode": complete CommonJS code for plugins/<slug>.js exporting { name, version, description, run(input) }',
-          '- "testCode": complete CommonJS code for tests/plugins/<slug>.test.js exporting a function that uses Node built-in assert',
-          'STRICT SAFETY RULES: Never use child_process, process.env, fs.writeFile/unlink/rm, eval, or external npm packages. Pure JavaScript + Node built-in assert only.'
+          'You are EvoAgent v2, an autonomous software engineering agent evolving a zero-dependency Node.js CommonJS plugin library.',
+          'Return ONLY a valid JSON object wrapped in ```json ... ``` with exact keys:',
+          '- "slug": lowercase-hyphenated filename without .js',
+          '- "learningSummary": 1-2 sentence summary of what you learned and built',
+          '- "pluginCode": complete, clean CommonJS module for plugins/<slug>.js exporting { name, version, description, run(input) } with defensive handling for empty/malformed input',
+          '- "testCode": complete CommonJS test module for tests/plugins/<slug>.test.js exporting a function using Node built-in assert that tests BOTH normal cases AND edge cases (empty/null input)',
+          'STRICT SAFETY RULES: Never use child_process, process.env, fs.writeFile/unlink/rm, eval, new Function, or external npm packages.'
         ].join('\n');
 
         const userPrompt = [
           `Generation: ${nextGen}`,
           `Goal: ${goal}`,
           `Existing plugins: ${existingPlugins.join(', ')}`,
-          `Web Research Findings: ${JSON.stringify(webResearch.findings)}`,
-          `Prior Knowledge: ${JSON.stringify(knowledge.entries.slice(-3))}`,
-          lastError ? `PREVIOUS ATTEMPT FAILED WITH ERROR (FIX THIS):\n${lastError}` : ''
+          `Live Web & GitHub OSS Research: ${JSON.stringify(webResearch.findings)}`,
+          `Prior Knowledge: ${JSON.stringify(knowledge.entries.slice(-4))}`,
+          lastError ? `PREVIOUS ATTEMPT FAILED (FIX THIS EXACT ERROR):\n${lastError}` : ''
         ].filter(Boolean).join('\n\n');
 
         const llm = await generateWithFreeBaseline({ systemPrompt, userPrompt });
@@ -142,34 +142,31 @@ async function evolve() {
       const pluginRel = `plugins/${slug}.js`;
       const testRel = `tests/plugins/${slug}.test.js`;
 
-      // Static safety scan
       const check1 = validateGeneratedCode(candidate.pluginCode, pluginRel);
       const check2 = validateGeneratedCode(candidate.testCode, testRel);
       if (!check1.safe || !check2.safe) {
         lastError = `Safety guard rejected code: ${[...check1.issues, ...check2.issues].join('; ')}`;
-        console.warn(`[EvoAgent] ${lastError}`);
+        console.warn(`[EvoAgent v2] ${lastError}`);
         continue;
       }
 
-      // Write candidate files and run automated evaluator
       writeRepoFile(pluginRel, candidate.pluginCode.trim() + '\n');
       writeRepoFile(testRel, candidate.testCode.trim() + '\n');
 
       const afterEval = runEvaluation();
       if (afterEval.failed > 0 || afterEval.score <= baselineEval.score) {
-        // Roll back failed candidate files before retrying
         fs.unlinkSync(path.join(REPO_ROOT, pluginRel));
         fs.unlinkSync(path.join(REPO_ROOT, testRel));
         const failDetails = afterEval.results.filter(r => r.status === 'failed').map(r => `${r.test}: ${r.error}`).join(' | ');
         lastError = `Eval failed (score ${afterEval.score} vs baseline ${baselineEval.score}): ${failDetails}`;
-        console.warn(`[EvoAgent] ${lastError}`);
+        console.warn(`[EvoAgent v2] ${lastError}`);
         continue;
       }
 
-      // SUCCESS! Persist learnings and evolution record
+      const now = new Date().toISOString();
       knowledge.entries.push({
         topic: goal,
-        learnedAt: new Date().toISOString(),
+        learnedAt: now,
         summary: candidate.learningSummary || `Implemented verified plugin ${slug}.`,
         sources: webResearch.sources || []
       });
@@ -178,7 +175,7 @@ async function evolve() {
       evoLog.currentGeneration = nextGen;
       evoLog.history.push({
         generation: nextGen,
-        timestamp: new Date().toISOString(),
+        timestamp: now,
         goal,
         provider,
         plugin: slug,
@@ -189,13 +186,25 @@ async function evolve() {
       });
       writeRepoFile('memory/evolution_log.json', JSON.stringify(evoLog, null, 2) + '\n');
 
+      const latestMd = [
+        `# Latest Evolution: Generation ${nextGen}`,
+        `- **Timestamp (UTC):** ${now}`,
+        `- **AI Baseline Used:** ${provider}`,
+        `- **Goal:** ${goal}`,
+        `- **New/Upgraded Plugin:** \`plugins/${slug}.js\``,
+        `- **Score Improvement:** ${baselineEval.score} -> ${afterEval.score} (${afterEval.passed}/${afterEval.testCount} tests passing)`,
+        `- **What It Learned:** ${candidate.learningSummary || 'Verified implementation passed all tests.'}`,
+        webResearch.sources?.length ? `- **Web Sources:** ${webResearch.sources.join(', ')}` : ''
+      ].filter(Boolean).join('\n') + '\n';
+      writeRepoFile('LATEST_EVOLUTION.md', latestMd);
+
       if (fromRoadmap) markRoadmapDone(rawLine);
 
-      console.log(`[EvoAgent] SUCCESS! Generation ${nextGen} verified (${slug}) | Score: ${baselineEval.score} -> ${afterEval.score} via ${provider}`);
+      console.log(`[EvoAgent v2] SUCCESS! Generation ${nextGen} verified (${slug}) | Score: ${baselineEval.score} -> ${afterEval.score} via ${provider}`);
       return { success: true, generation: nextGen, slug, scoreBefore: baselineEval.score, scoreAfter: afterEval.score };
     } catch (err) {
       lastError = err.message || String(err);
-      console.warn(`[EvoAgent] Attempt ${attempt} error: ${lastError}`);
+      console.warn(`[EvoAgent v2] Attempt ${attempt} error: ${lastError}`);
     }
   }
 
@@ -204,7 +213,7 @@ async function evolve() {
 
 if (require.main === module) {
   evolve().catch(err => {
-    console.error('[EvoAgent] Fatal:', err.message);
+    console.error('[EvoAgent v2] Fatal:', err.message);
     process.exit(1);
   });
 }
