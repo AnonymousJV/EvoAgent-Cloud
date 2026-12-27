@@ -24,6 +24,10 @@ jobs:
           node-version: '20'
       - name: Unpack initial EvoAgent-Cloud archive if needed
         run: |
+          if [ ! -f src/evolve.js ] && [ -f EvoAgent-Cloud.b64.txt ]; then
+            base64 -d EvoAgent-Cloud.b64.txt > EvoAgent-Cloud.zip
+            rm -f EvoAgent-Cloud.b64.txt
+          fi
           if [ ! -f src/evolve.js ] && [ -f EvoAgent-Cloud.zip ]; then
             unzip -o EvoAgent-Cloud.zip
             rm -rf EvoAgent-Cloud/.github
