@@ -1,0 +1,68 @@
+name: EvoAgent Cloud Self-Improvement Loop
+on:
+  schedule:
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+    inputs:
+      goal:
+        description: 'Optional custom evolution goal'
+        required: false
+        default: ''
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  evolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Unpack initial EvoAgent-Cloud archive if needed
+        run: |
+          if [ ! -f src/evolve.js ] && [ -f EvoAgent-Cloud.zip ]; then
+            unzip -o EvoAgent-Cloud.zip
+            rm -rf EvoAgent-Cloud/.github
+            cp -rf EvoAgent-Cloud/. .
+            rm -rf EvoAgent-Cloud EvoAgent-Cloud.zip
+            git config user.name "EvoAgent Cloud Bot"
+            git config user.email "evoagent-bot@users.noreply.github.com"
+            git add -A
+            git commit -m "chore: unpack EvoAgent-Cloud baseline"
+            git push origin main
+          fi
+      - name: Run baseline evaluation
+        run: npm test
+      - name: Run Self-Improving Evolution Cycle
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          EVO_GOAL: ${{ github.event.inputs.goal }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ] && [ -z "$GROQ_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
+            echo "Baseline unpacked and tests passed! Add GEMINI_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY in Repo Settings -> Secrets -> Actions to enable AI evolution."
+            exit 0
+          fi
+          npm run evolve
+          npm test
+      - name: Open Pull Request with New Generation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No new evolution changes to commit."
+            exit 0
+          fi
+          BRANCH="evo/gen-$(date -u +%Y%m%d-%H%M%S)"
+          git config user.name "EvoAgent Cloud Bot"
+          git config user.email "evoagent-bot@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add plugins/ tests/ memory/ ROADMAP.md
+          git commit -m "chore(evo): automated verified evolution cycle ($BRANCH)"
+          git push origin "$BRANCH"
+          gh pr create --title "EvoAgent New Generation ($BRANCH)" --body "Automated self-improvement cycle passed all safety checks and unit tests." --base main --head "$BRANCH"
